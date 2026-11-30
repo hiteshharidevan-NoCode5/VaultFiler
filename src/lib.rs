@@ -187,7 +187,7 @@ impl eframe::App for VaultFilerApp {
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
-    use eframe::egui_winit::winit::platform::android::EventLoopBuilderExtAndroid;
+    use winit::platform::android::EventLoopBuilderExtAndroid;
     let start_dir = PathBuf::from("/storage/emulated/0");
     let options = eframe::NativeOptions {
         event_loop_builder: Some(Box::new(move |builder| {

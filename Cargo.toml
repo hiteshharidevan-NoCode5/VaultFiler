@@ -21,6 +21,7 @@ walkdir = "2.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
+winit = { version = "0.30", features = ["android-native-activity"] }
 
 [package.metadata.android]
 package = "com.hitesh.vaultfiler"
