@@ -39,20 +39,21 @@ jobs:
           cp target/x86_64-unknown-linux-gnu/release/vaultfiler dist_linux/VaultFiler
           cd dist_linux && zip -r "../${{ steps.ver.outputs.base_name }}.zip" VaultFiler
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
       - name: Build & Sign Android APK
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
-          export ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/26.3.11579264
+          export ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          export ANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/26.3.11579264"
+
           echo "$KEYSTORE_B64" | base64 -d > release.p12
           cargo apk build --release --lib
           UNSIGNED_APK=$(find target/release/apk -name "*.apk" | head -n1)
-          $ANDROID_HOME/build-tools/34.0.0/zipalign -p -f 4 "$UNSIGNED_APK" aligned.apk
-          $ANDROID_HOME/build-tools/34.0.0/apksigner sign \
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" aligned.apk
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" sign \
             --ks release.p12 \
             --ks-key-alias vaultkey \
             --ks-pass pass:vaultfiler123 \
