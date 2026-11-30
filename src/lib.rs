@@ -3,6 +3,7 @@ pub mod vault;
 use eframe::egui;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
 use std::process::Command;
 use zeroize::Zeroize;
 
@@ -186,9 +187,12 @@ impl eframe::App for VaultFilerApp {
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
+    use eframe::egui_winit::winit::platform::android::EventLoopBuilderExtAndroid;
     let start_dir = PathBuf::from("/storage/emulated/0");
     let options = eframe::NativeOptions {
-        android_app: Some(app),
+        event_loop_builder: Some(Box::new(move |builder| {
+            builder.with_android_app(app);
+        })),
         ..Default::default()
     };
     let _ = eframe::run_native(
