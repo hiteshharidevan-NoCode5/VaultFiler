@@ -46,3 +46,7 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+
+[package.metadata.android.signing.release]
+path = "release.p12"
+keystore_password = "vaultfiler123"

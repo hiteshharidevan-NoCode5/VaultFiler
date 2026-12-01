@@ -51,14 +51,8 @@ jobs:
 
           echo "$KEYSTORE_B64" | base64 -d > release.p12
           cargo apk build --release --lib
-          UNSIGNED_APK=$(find target/release/apk -name "*.apk" | head -n1)
-          "$ANDROID_SDK_ROOT/build-tools/34.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" aligned.apk
-          "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" sign \
-            --ks release.p12 \
-            --ks-key-alias vaultkey \
-            --ks-pass pass:vaultfiler123 \
-            --out "${{ steps.ver.outputs.base_name }}.apk" \
-            aligned.apk
+          SIGNED_APK=$(find target/release/apk -name "*.apk" | head -n1)
+          cp "$SIGNED_APK" "${{ steps.ver.outputs.base_name }}.apk"
 
       - name: Publish Release with Identical Filenames
         uses: softprops/action-gh-release@v2
