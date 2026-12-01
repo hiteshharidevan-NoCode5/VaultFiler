@@ -7,6 +7,25 @@ use std::path::PathBuf;
 use std::process::Command;
 use zeroize::Zeroize;
 
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicU32, Ordering};
+
+#[cfg(target_os = "android")]
+static ANDROID_FONT_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f800000); // 1.0f32
+
+#[cfg(target_os = "android")]
+fn update_android_font_scale(app: &android_activity::AndroidApp) {
+    let scale = app.config().font_scale().unwrap_or(1.0);
+    if scale > 0.1 {
+        ANDROID_FONT_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn current_android_font_scale() -> f32 {
+    f32::from_bits(ANDROID_FONT_SCALE_BITS.load(Ordering::Relaxed))
+}
+
 pub struct VaultFilerApp {
     home_dir: PathBuf,
     current_dir: PathBuf,
@@ -17,7 +36,6 @@ pub struct VaultFilerApp {
     show_hidden: bool,
     status_msg: String,
     preview_text: Option<(String, String)>,
-    dpi_configured: bool,
 }
 
 impl VaultFilerApp {
@@ -32,7 +50,6 @@ impl VaultFilerApp {
             show_hidden: false,
             status_msg: "Ready (Offline)".into(),
             preview_text: None,
-            dpi_configured: false,
         };
         app.refresh();
         app
@@ -49,20 +66,24 @@ impl VaultFilerApp {
     fn go_back(&mut self) -> bool {
         if self.preview_text.is_some() {
             self.preview_text = None;
+            self.status_msg = "Closed preview".into();
             return true;
         }
         if let Some(prev) = self.history.pop() {
             self.current_dir = prev;
             self.refresh();
+            self.status_msg = "Moved back".into();
             return true;
         }
         if self.current_dir != self.home_dir {
             if let Some(parent) = self.current_dir.parent() {
                 self.current_dir = parent.to_path_buf();
                 self.refresh();
+                self.status_msg = "Moved to parent".into();
                 return true;
             }
         }
+        self.status_msg = "Already at Home".into();
         false
     }
 
@@ -102,41 +123,72 @@ impl Drop for VaultFilerApp {
 
 impl eframe::App for VaultFilerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if !self.dpi_configured {
-            #[cfg(target_os = "android")]
-            ctx.set_pixels_per_point(2.6);
-            let mut style = (*ctx.style()).clone();
-            style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-            style.spacing.button_padding = egui::vec2(12.0, 8.0);
-            ctx.set_style(style);
-            self.dpi_configured = true;
+        #[cfg(target_os = "android")]
+        {
+            let native_ppp = ctx.native_pixels_per_point().unwrap_or(2.625);
+            let sys_font_scale = current_android_font_scale();
+            let target_ppp = (native_ppp * sys_font_scale * 1.15).clamp(1.5, 6.0);
+            if (ctx.pixels_per_point() - target_ppp).abs() > 0.01 {
+                ctx.set_pixels_per_point(target_ppp);
+            }
         }
 
-        let back_pressed = ctx.input(|i| {
-            i.key_pressed(egui::Key::Escape)
+        let mut style = (*ctx.style()).clone();
+        style.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::new(18.0, egui::FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Button,
+            egui::FontId::new(17.0, egui::FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Monospace,
+            egui::FontId::new(16.0, egui::FontFamily::Monospace),
+        );
+        style.spacing.item_spacing = egui::vec2(10.0, 12.0);
+        style.spacing.button_padding = egui::vec2(14.0, 10.0);
+        ctx.set_style(style);
+
+        let back_key = ctx.input(|i| {
+            i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Backspace)
         });
-        if back_pressed {
-            self.go_back();
+        let close_req = ctx.input(|i| i.viewport().close_requested());
+        if back_key || close_req {
+            if self.go_back() && close_req {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
         }
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("⬅ Back").clicked() {
+                let can_back = self.preview_text.is_some()
+                    || !self.history.is_empty()
+                    || self.current_dir != self.home_dir;
+                if ui.add_enabled(can_back, egui::Button::new("⬅ Back")).clicked() {
                     self.go_back();
                 }
-                if ui.button("⬆ Up").clicked() {
+
+                let can_up = self.current_dir.parent().is_some();
+                if ui.add_enabled(can_up, egui::Button::new("⬆ Up")).clicked() {
                     if let Some(parent) = self.current_dir.parent() {
                         self.navigate_to(parent.to_path_buf());
                     }
                 }
-                if ui.button("🏠 Home").clicked() {
+
+                let at_home = self.current_dir == self.home_dir;
+                if ui.add_enabled(!at_home, egui::Button::new("🏠 Home")).clicked() {
                     let home = self.home_dir.clone();
                     self.navigate_to(home);
+                    self.status_msg = "Returned Home".into();
                 }
+
                 if ui.button("🔄").clicked() {
                     self.refresh();
+                    self.status_msg = "Refreshed".into();
                 }
+
                 #[cfg(not(target_os = "android"))]
                 if ui.button("➕ Window").clicked() {
                     if let Ok(exe) = std::env::current_exe() {
@@ -150,7 +202,7 @@ impl eframe::App for VaultFilerApp {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.pin_input)
                             .password(true)
-                            .desired_width(110.0)
+                            .desired_width(120.0)
                             .hint_text("Enter PIN"),
                     );
                     if ui.button("🔓 Unlock Hidden").clicked() && !self.pin_input.is_empty() {
@@ -177,7 +229,7 @@ impl eframe::App for VaultFilerApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let entries = self.entries.clone();
-            egui::ScrollArea::vertical().show_rows(ui, 36.0, entries.len(), |ui, row_range| {
+            egui::ScrollArea::vertical().show_rows(ui, 44.0, entries.len(), |ui, row_range| {
                 for idx in row_range {
                     let path = &entries[idx];
                     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
@@ -186,11 +238,11 @@ impl eframe::App for VaultFilerApp {
 
                     ui.horizontal(|ui| {
                         let label = if is_dir {
-                            format!("📁 {}", name)
+                            format!("📁  {}", name)
                         } else if is_vlt {
-                            format!("🔐 {}", name)
+                            format!("🔐  {}", name)
                         } else {
-                            format!("📄 {}", name)
+                            format!("📄  {}", name)
                         };
 
                         if ui.selectable_label(false, label).clicked() {
@@ -228,6 +280,7 @@ impl eframe::App for VaultFilerApp {
                             }
                         }
                     });
+                    ui.separator();
                 }
             });
         });
@@ -251,16 +304,21 @@ impl eframe::App for VaultFilerApp {
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
+    update_android_font_scale(&app);
+    let app_for_loop = app.clone();
     let start_dir = PathBuf::from("/storage/emulated/0");
     let options = eframe::NativeOptions {
         event_loop_builder: Some(Box::new(move |builder| {
-            builder.with_android_app(app);
+            builder.with_android_app(app_for_loop);
         })),
         ..Default::default()
     };
     let _ = eframe::run_native(
         "VaultFiler",
         options,
-        Box::new(|_cc| Ok(Box::new(VaultFilerApp::new(start_dir)))),
+        Box::new(move |_cc| {
+            update_android_font_scale(&app);
+            Ok(Box::new(VaultFilerApp::new(start_dir)))
+        }),
     );
 }
