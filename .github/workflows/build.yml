@@ -29,8 +29,7 @@ jobs:
       - name: Install Linux Dependencies & cargo-apk
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev zip default-jre-headless wget
-          wget -q https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar -O /tmp/apktool.jar
+          sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev zip
           cargo install cargo-apk
 
       - name: Build Linux Binary & ZIP
@@ -53,20 +52,9 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > release.p12
           cargo apk build --release --lib
           RAW_APK=$(find target/release/apk -name "*.apk" | head -n1)
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" dump permissions "$RAW_APK"
 
-          java -jar /tmp/apktool.jar d -s -f "$RAW_APK" -o unpacked_apk
-          python3 -c '
-p = open("unpacked_apk/AndroidManifest.xml").read()
-perms = """    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>\n"""
-if "MANAGE_EXTERNAL_STORAGE" not in p:
-    p = p.replace("<application", perms + "    <application", 1)
-open("unpacked_apk/AndroidManifest.xml", "w").write(p)
-'
-          java -jar /tmp/apktool.jar b unpacked_apk -o patched.apk
-
-          "$ANDROID_SDK_ROOT/build-tools/34.0.0/zipalign" -p -f 4 patched.apk aligned.apk
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/zipalign" -p -f 4 "$RAW_APK" aligned.apk
           "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" sign \
             --ks release.p12 \
             --ks-key-alias vaultkey \
@@ -76,7 +64,6 @@ open("unpacked_apk/AndroidManifest.xml", "w").write(p)
             --v3-signing-enabled true \
             --out "${{ steps.ver.outputs.base_name }}.apk" \
             aligned.apk
-          "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" dump permissions "${{ steps.ver.outputs.base_name }}.apk"
           "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" verify --verbose "${{ steps.ver.outputs.base_name }}.apk"
 
       - name: Publish Release with Identical Filenames
