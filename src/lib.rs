@@ -8,28 +8,62 @@ use std::process::Command;
 use zeroize::Zeroize;
 
 pub struct VaultFilerApp {
+    home_dir: PathBuf,
     current_dir: PathBuf,
+    history: Vec<PathBuf>,
     entries: Vec<PathBuf>,
     pin_input: String,
     unlocked_pin: Option<String>,
     show_hidden: bool,
     status_msg: String,
     preview_text: Option<(String, String)>,
+    dpi_configured: bool,
 }
 
 impl VaultFilerApp {
     pub fn new(start_dir: PathBuf) -> Self {
         let mut app = Self {
+            home_dir: start_dir.clone(),
             current_dir: start_dir,
+            history: Vec::new(),
             entries: Vec::new(),
             pin_input: String::new(),
             unlocked_pin: None,
             show_hidden: false,
             status_msg: "Ready (Offline)".into(),
             preview_text: None,
+            dpi_configured: false,
         };
         app.refresh();
         app
+    }
+
+    fn navigate_to(&mut self, target: PathBuf) {
+        if target != self.current_dir {
+            self.history.push(self.current_dir.clone());
+            self.current_dir = target;
+            self.refresh();
+        }
+    }
+
+    fn go_back(&mut self) -> bool {
+        if self.preview_text.is_some() {
+            self.preview_text = None;
+            return true;
+        }
+        if let Some(prev) = self.history.pop() {
+            self.current_dir = prev;
+            self.refresh();
+            return true;
+        }
+        if self.current_dir != self.home_dir {
+            if let Some(parent) = self.current_dir.parent() {
+                self.current_dir = parent.to_path_buf();
+                self.refresh();
+                return true;
+            }
+        }
+        false
     }
 
     fn refresh(&mut self) {
@@ -68,30 +102,56 @@ impl Drop for VaultFilerApp {
 
 impl eframe::App for VaultFilerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.dpi_configured {
+            #[cfg(target_os = "android")]
+            ctx.set_pixels_per_point(2.6);
+            let mut style = (*ctx.style()).clone();
+            style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+            style.spacing.button_padding = egui::vec2(12.0, 8.0);
+            ctx.set_style(style);
+            self.dpi_configured = true;
+        }
+
+        let back_pressed = ctx.input(|i| {
+            i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::BrowserBack)
+        });
+        if back_pressed {
+            self.go_back();
+        }
+
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
+                if ui.button("⬅ Back").clicked() {
+                    self.go_back();
+                }
                 if ui.button("⬆ Up").clicked() {
                     if let Some(parent) = self.current_dir.parent() {
-                        self.current_dir = parent.to_path_buf();
-                        self.refresh();
+                        self.navigate_to(parent.to_path_buf());
                     }
                 }
-                if ui.button("🔄 Refresh").clicked() {
+                if ui.button("🏠 Home").clicked() {
+                    let home = self.home_dir.clone();
+                    self.navigate_to(home);
+                }
+                if ui.button("🔄").clicked() {
                     self.refresh();
                 }
                 #[cfg(not(target_os = "android"))]
-                if ui.button("➕ New Window").clicked() {
+                if ui.button("➕ Window").clicked() {
                     if let Ok(exe) = std::env::current_exe() {
                         let _ = Command::new(exe).arg(&self.current_dir).spawn();
                     }
                 }
-                ui.separator();
+            });
+
+            ui.horizontal_wrapped(|ui| {
                 if self.unlocked_pin.is_none() {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.pin_input)
                             .password(true)
-                            .desired_width(90.0)
-                            .hint_text("PIN"),
+                            .desired_width(110.0)
+                            .hint_text("Enter PIN"),
                     );
                     if ui.button("🔓 Unlock Hidden").clicked() && !self.pin_input.is_empty() {
                         self.unlocked_pin = Some(self.pin_input.clone());
@@ -100,20 +160,24 @@ impl eframe::App for VaultFilerApp {
                         self.status_msg = "Hidden vault unlocked".into();
                         self.refresh();
                     }
-                } else if ui.button("🔒 Lock Vault").clicked() {
+                } else if ui.button("🔒 Lock Vault & Wipe RAM").clicked() {
                     self.lock_vault();
                 }
             });
+
             ui.label(format!("📂 {}", self.current_dir.display()));
+            ui.add_space(4.0);
         });
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.add_space(4.0);
             ui.label(&self.status_msg);
+            ui.add_space(4.0);
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let entries = self.entries.clone();
-            egui::ScrollArea::vertical().show_rows(ui, 24.0, entries.len(), |ui, row_range| {
+            egui::ScrollArea::vertical().show_rows(ui, 36.0, entries.len(), |ui, row_range| {
                 for idx in row_range {
                     let path = &entries[idx];
                     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
@@ -131,8 +195,7 @@ impl eframe::App for VaultFilerApp {
 
                         if ui.selectable_label(false, label).clicked() {
                             if is_dir {
-                                self.current_dir = path.clone();
-                                self.refresh();
+                                self.navigate_to(path.clone());
                             } else if is_vlt {
                                 if let Some(ref pin) = self.unlocked_pin {
                                     match vault::decrypt_file_to_memory(path, pin) {
@@ -149,7 +212,7 @@ impl eframe::App for VaultFilerApp {
 
                         if !is_dir && !is_vlt {
                             if let Some(ref pin) = self.unlocked_pin {
-                                if ui.small_button("Encrypt & Hide").clicked() {
+                                if ui.button("Hide").clicked() {
                                     let mut vlt_name = format!(".{}.vlt", name);
                                     let dst = self.current_dir.join(&vlt_name);
                                     vlt_name.zeroize();
