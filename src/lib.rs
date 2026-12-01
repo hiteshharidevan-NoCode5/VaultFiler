@@ -113,7 +113,7 @@ impl eframe::App for VaultFilerApp {
         }
 
         let back_pressed = ctx.input(|i| {
-            i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::BrowserBack)
+            i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Back)
         });
         if back_pressed {
             self.go_back();
