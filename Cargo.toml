@@ -1,6 +1,6 @@
 [package]
 name = "vaultfiler"
-version = "1.0.14"
+version = "1.0.15"
 edition = "2021"
 
 [lib]
@@ -22,6 +22,8 @@ walkdir = "2.5"
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 winit = { version = "0.30", features = ["android-native-activity"] }
+jni = "0.21"
+ndk-context = "0.1"
 
 [package.metadata.android]
 package = "com.hitesh.vaultfiler"
@@ -47,6 +49,9 @@ name = "android.permission.WRITE_EXTERNAL_STORAGE"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.MANAGE_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.REQUEST_INSTALL_PACKAGES"
 
 [package.metadata.android.signing.release]
 path = "release.p12"

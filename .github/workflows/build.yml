@@ -53,8 +53,19 @@ jobs:
           cargo apk build --release --lib
           RAW_APK=$(find target/release/apk -name "*.apk" | head -n1)
 
+          mkdir -p java_classes dex_out
+          javac -source 1.8 -target 1.8 \
+            -bootclasspath "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" \
+            -d java_classes \
+            android_java/com/hitesh/vaultfiler/VaultProvider.java \
+            android_java/com/hitesh/vaultfiler/VaultBridge.java
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/d8" \
+            --lib "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" \
+            --output dex_out \
+            java_classes/com/hitesh/vaultfiler/*.class
+
           mkdir -p manifest_fix
-          printf '<?xml version="1.0" encoding="utf-8"?><manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hitesh.vaultfiler" android:versionCode="200014" android:versionName="1.0.14"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" /><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" /><application android:label="VaultFiler" android:hasCode="false"><activity android:name="android.app.NativeActivity" android:label="VaultFiler" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"><meta-data android:name="android.app.lib_name" android:value="vaultfiler" /><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity></application></manifest>\n' > manifest_fix/AndroidManifest.xml
+          printf '<?xml version="1.0" encoding="utf-8"?><manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hitesh.vaultfiler" android:versionCode="200015" android:versionName="1.0.15"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" /><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /><application android:label="VaultFiler" android:hasCode="true"><provider android:name="com.hitesh.vaultfiler.VaultProvider" android:authorities="com.hitesh.vaultfiler.provider" android:exported="false" android:grantUriPermissions="true" /><activity android:name="android.app.NativeActivity" android:label="VaultFiler" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"><meta-data android:name="android.app.lib_name" android:value="vaultfiler" /><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity></application></manifest>\n' > manifest_fix/AndroidManifest.xml
 
           "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" link \
             --manifest manifest_fix/AndroidManifest.xml \
@@ -65,6 +76,7 @@ jobs:
           cp "$RAW_APK" patched.apk
           zip -d patched.apk AndroidManifest.xml
           (cd manifest_fix && zip -0 ../patched.apk AndroidManifest.xml)
+          (cd dex_out && zip -0 ../patched.apk classes.dex)
 
           "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" dump permissions patched.apk | grep "MANAGE_EXTERNAL_STORAGE"
 
