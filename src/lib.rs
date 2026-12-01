@@ -331,11 +331,7 @@ fn android_main(app: android_activity::AndroidApp) {
     let start_dir = PathBuf::from("/storage/emulated/0");
     let options = eframe::NativeOptions {
         event_loop_builder: Some(Box::new(move |builder| {
-            builder
-                .with_android_app(app_for_loop)
-                .with_android_back_button_handler(move || {
-                    ANDROID_BACK_REQUESTED.store(true, Ordering::SeqCst);
-                });
+            builder.with_android_app(app_for_loop);
         })),
         ..Default::default()
     };
