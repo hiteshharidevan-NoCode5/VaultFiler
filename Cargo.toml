@@ -1,6 +1,6 @@
 [package]
 name = "vaultfiler"
-version = "1.0.5"
+version = "1.0.6"
 edition = "2021"
 
 [lib]
@@ -39,6 +39,10 @@ enable_on_back_invoked_callback = false
 [package.metadata.android.application.activity]
 name = ".VaultActivity"
 exported = true
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "vaultfiler"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.READ_EXTERNAL_STORAGE"
