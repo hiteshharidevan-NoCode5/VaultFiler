@@ -8,17 +8,28 @@ use std::process::Command;
 use zeroize::Zeroize;
 
 #[cfg(target_os = "android")]
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[cfg(target_os = "android")]
-static ANDROID_FONT_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f800000); // 1.0f32
+static ANDROID_FONT_SCALE_BITS: AtomicU32 = AtomicU32::new(0x40280000); // 2.625f32
+#[cfg(target_os = "android")]
+static ANDROID_TOP_INSET_PX: AtomicU32 = AtomicU32::new(110);
+#[cfg(target_os = "android")]
+static ANDROID_BOTTOM_INSET_PX: AtomicU32 = AtomicU32::new(64);
+#[cfg(target_os = "android")]
+static ANDROID_BACK_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "android")]
-fn update_android_font_scale(app: &android_activity::AndroidApp) {
+fn update_android_metrics(app: &android_activity::AndroidApp) {
     let scale = app.config().density().map(|d| d as f32 / 160.0).unwrap_or(2.625);
     if scale > 0.1 {
         ANDROID_FONT_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
     }
+    let rect = app.content_rect();
+    let top = if rect.top > 0 { rect.top as u32 } else { (42.0 * scale) as u32 };
+    let bottom = (24.0 * scale) as u32;
+    ANDROID_TOP_INSET_PX.store(top, Ordering::Relaxed);
+    ANDROID_BOTTOM_INSET_PX.store(bottom, Ordering::Relaxed);
 }
 
 #[cfg(target_os = "android")]
@@ -83,7 +94,6 @@ impl VaultFilerApp {
                 return true;
             }
         }
-        self.status_msg = "Already at Home".into();
         false
     }
 
@@ -123,14 +133,22 @@ impl Drop for VaultFilerApp {
 
 impl eframe::App for VaultFilerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[allow(unused_mut)]
+        let mut top_inset_pts = 6.0_f32;
+        #[allow(unused_mut)]
+        let mut bottom_inset_pts = 4.0_f32;
+
         #[cfg(target_os = "android")]
         {
-            let native_ppp = 1.0_f32;
             let sys_font_scale = current_android_font_scale();
-            let target_ppp = (native_ppp * sys_font_scale * 1.25).clamp(1.5, 6.0);
+            let target_ppp = (sys_font_scale * 1.25).clamp(1.5, 6.0);
             if (ctx.pixels_per_point() - target_ppp).abs() > 0.01 {
                 ctx.set_pixels_per_point(target_ppp);
             }
+            let top_px = ANDROID_TOP_INSET_PX.load(Ordering::Relaxed) as f32;
+            let bottom_px = ANDROID_BOTTOM_INSET_PX.load(Ordering::Relaxed) as f32;
+            top_inset_pts = (top_px / target_ppp).max(32.0);
+            bottom_inset_pts = (bottom_px / target_ppp).max(16.0);
         }
 
         let mut style = (*ctx.style()).clone();
@@ -146,30 +164,33 @@ impl eframe::App for VaultFilerApp {
             egui::TextStyle::Monospace,
             egui::FontId::new(16.0, egui::FontFamily::Monospace),
         );
-        style.spacing.item_spacing = egui::vec2(10.0, 12.0);
-        style.spacing.button_padding = egui::vec2(14.0, 10.0);
+        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+        style.spacing.button_padding = egui::vec2(12.0, 8.0);
         ctx.set_style(style);
 
-        let back_key = ctx.input(|i| {
+        #[allow(unused_mut)]
+        let mut system_back = ctx.input(|i| {
             i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Backspace)
         });
+        #[cfg(target_os = "android")]
+        if ANDROID_BACK_REQUESTED.swap(false, Ordering::SeqCst) {
+            system_back = true;
+        }
         let close_req = ctx.input(|i| i.viewport().close_requested());
-        if back_key || close_req {
-            if self.go_back() && close_req {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+
+        if system_back || close_req {
+            if self.go_back() {
+                if close_req {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                }
+            } else if system_back && !close_req {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                let can_back = self.preview_text.is_some()
-                    || !self.history.is_empty()
-                    || self.current_dir != self.home_dir;
-                if ui.add_enabled(can_back, egui::Button::new("⬅ Back")).clicked() {
-                    self.go_back();
-                }
-
+            ui.add_space(top_inset_pts);
+            ui.horizontal(|ui| {
                 let can_up = self.current_dir.parent().is_some();
                 if ui.add_enabled(can_up, egui::Button::new("⬆ Up")).clicked() {
                     if let Some(parent) = self.current_dir.parent() {
@@ -224,7 +245,7 @@ impl eframe::App for VaultFilerApp {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.add_space(4.0);
             ui.label(&self.status_msg);
-            ui.add_space(4.0);
+            ui.add_space(bottom_inset_pts);
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -304,12 +325,17 @@ impl eframe::App for VaultFilerApp {
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
-    update_android_font_scale(&app);
+    update_android_metrics(&app);
     let app_for_loop = app.clone();
+    let app_for_events = app.clone();
     let start_dir = PathBuf::from("/storage/emulated/0");
     let options = eframe::NativeOptions {
         event_loop_builder: Some(Box::new(move |builder| {
-            builder.with_android_app(app_for_loop);
+            builder
+                .with_android_app(app_for_loop)
+                .with_android_back_button_handler(move || {
+                    ANDROID_BACK_REQUESTED.store(true, Ordering::SeqCst);
+                });
         })),
         ..Default::default()
     };
@@ -317,7 +343,7 @@ fn android_main(app: android_activity::AndroidApp) {
         "VaultFiler",
         options,
         Box::new(move |_cc| {
-            update_android_font_scale(&app);
+            update_android_metrics(&app_for_events);
             Ok(Box::new(VaultFilerApp::new(start_dir)))
         }),
     );

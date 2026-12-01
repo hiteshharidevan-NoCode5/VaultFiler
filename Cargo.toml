@@ -1,6 +1,6 @@
 [package]
 name = "vaultfiler"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2021"
 
 [lib]
@@ -34,6 +34,7 @@ compile_sdk_version = 34
 
 [package.metadata.android.application]
 label = "VaultFiler"
+enable_on_back_invoked_callback = false
 
 [package.metadata.android.application.activity]
 name = "android.app.NativeActivity"
