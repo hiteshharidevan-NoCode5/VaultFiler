@@ -15,7 +15,7 @@ static ANDROID_FONT_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f800000); // 1.0f3
 
 #[cfg(target_os = "android")]
 fn update_android_font_scale(app: &android_activity::AndroidApp) {
-    let scale = app.config().font_scale().unwrap_or(1.0);
+    let scale = app.config().density().map(|d| d as f32 / 160.0).unwrap_or(2.625);
     if scale > 0.1 {
         ANDROID_FONT_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
     }
@@ -125,9 +125,9 @@ impl eframe::App for VaultFilerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "android")]
         {
-            let native_ppp = ctx.native_pixels_per_point().unwrap_or(2.625);
+            let native_ppp = 1.0_f32;
             let sys_font_scale = current_android_font_scale();
-            let target_ppp = (native_ppp * sys_font_scale * 1.15).clamp(1.5, 6.0);
+            let target_ppp = (native_ppp * sys_font_scale * 1.25).clamp(1.5, 6.0);
             if (ctx.pixels_per_point() - target_ppp).abs() > 0.01 {
                 ctx.set_pixels_per_point(target_ppp);
             }
