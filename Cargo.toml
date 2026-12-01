@@ -1,6 +1,6 @@
 [package]
 name = "vaultfiler"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 
 [lib]
@@ -32,6 +32,13 @@ min_sdk_version = 24
 target_sdk_version = 34
 compile_sdk_version = 34
 
+[package.metadata.android.application]
+label = "VaultFiler"
+
+[package.metadata.android.application.activity]
+name = "android.app.NativeActivity"
+exported = true
+
 [[package.metadata.android.uses_permission]]
 name = "android.permission.READ_EXTERNAL_STORAGE"
 
@@ -41,12 +48,12 @@ name = "android.permission.WRITE_EXTERNAL_STORAGE"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.MANAGE_EXTERNAL_STORAGE"
 
+[package.metadata.android.signing.release]
+path = "release.p12"
+keystore_password = "vaultfiler123"
+
 [profile.release]
 opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
-
-[package.metadata.android.signing.release]
-path = "release.p12"
-keystore_password = "vaultfiler123"
