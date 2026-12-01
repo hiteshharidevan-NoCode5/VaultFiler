@@ -52,7 +52,77 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > release.p12
           cargo apk build --release --lib
           RAW_APK=$(find target/release/apk -name "*.apk" | head -n1)
-          "$ANDROID_SDK_ROOT/build-tools/34.0.0/zipalign" -p -f 4 "$RAW_APK" aligned.apk
+
+          mkdir -p java_patch/com/hitesh/vaultfiler
+          cat << 'JAVA' > java_patch/com/hitesh/vaultfiler/VaultActivity.java
+          package com.hitesh.vaultfiler;
+
+          import android.app.NativeActivity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.Settings;
+
+          public class VaultActivity extends NativeActivity {
+              static {
+                  System.loadLibrary("vaultfiler");
+              }
+
+              public static native void onNativeBack();
+              public static native byte pollOpenStorageSettings();
+
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final Runnable poller = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (pollOpenStorageSettings() == 1) {
+                          openAllFilesAccess();
+                      }
+                      handler.postDelayed(this, 300);
+                  }
+              };
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  handler.postDelayed(poller, 300);
+              }
+
+              @Override
+              protected void onDestroy() {
+                  handler.removeCallbacks(poller);
+                  super.onDestroy();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  onNativeBack();
+              }
+
+              private void openAllFilesAccess() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                      try {
+                          Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                          intent.setData(Uri.parse("package:" + getPackageName()));
+                          startActivity(intent);
+                      } catch (Exception e) {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                      }
+                  }
+              }
+          }
+          JAVA
+
+          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" -d java_patch java_patch/com/hitesh/vaultfiler/VaultActivity.java
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/d8" --lib "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" --output java_patch java_patch/com/hitesh/vaultfiler/VaultActivity.class
+          cp "$RAW_APK" patched.apk
+          (cd java_patch && zip -u ../patched.apk classes.dex)
+
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/zipalign" -p -f 4 patched.apk aligned.apk
           "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" sign \
             --ks release.p12 \
             --ks-key-alias vaultkey \

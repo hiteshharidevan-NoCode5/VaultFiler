@@ -2,7 +2,7 @@ pub mod vault;
 
 use eframe::egui;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "android"))]
 use std::process::Command;
 use zeroize::Zeroize;
@@ -18,6 +18,30 @@ static ANDROID_TOP_INSET_PX: AtomicU32 = AtomicU32::new(110);
 static ANDROID_BOTTOM_INSET_PX: AtomicU32 = AtomicU32::new(64);
 #[cfg(target_os = "android")]
 static ANDROID_BACK_REQUESTED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static ANDROID_OPEN_STORAGE_SETTINGS: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_hitesh_vaultfiler_VaultActivity_onNativeBack(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) {
+    ANDROID_BACK_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_hitesh_vaultfiler_VaultActivity_pollOpenStorageSettings(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) -> u8 {
+    if ANDROID_OPEN_STORAGE_SETTINGS.swap(false, Ordering::SeqCst) {
+        1
+    } else {
+        0
+    }
+}
 
 #[cfg(target_os = "android")]
 fn update_android_metrics(app: &android_activity::AndroidApp) {
@@ -35,6 +59,46 @@ fn update_android_metrics(app: &android_activity::AndroidApp) {
 #[cfg(target_os = "android")]
 fn current_android_font_scale() -> f32 {
     f32::from_bits(ANDROID_FONT_SCALE_BITS.load(Ordering::Relaxed))
+}
+
+fn format_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.2} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{} B", bytes)
+    }
+}
+
+fn badge_style(path: &Path, is_dir: bool, is_vlt: bool) -> (&'static str, egui::Color32) {
+    if is_dir {
+        return ("DIR", egui::Color32::from_rgb(235, 168, 52));
+    }
+    if is_vlt {
+        return ("VLT", egui::Color32::from_rgb(45, 200, 180));
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => ("PDF", egui::Color32::from_rgb(225, 85, 85)),
+        "apk" => ("APK", egui::Color32::from_rgb(72, 195, 115)),
+        "zip" | "tar" | "gz" | "7z" | "rar" => ("ZIP", egui::Color32::from_rgb(168, 115, 235)),
+        "jpg" | "jpeg" | "png" | "webp" | "gif" => ("IMG", egui::Color32::from_rgb(75, 165, 240)),
+        "mp3" | "m4a" | "wav" | "ogg" | "flac" => ("AUD", egui::Color32::from_rgb(235, 120, 185)),
+        "mp4" | "mkv" | "webm" | "mov" => ("VID", egui::Color32::from_rgb(240, 130, 65)),
+        "txt" | "md" | "json" | "csv" | "xml" | "rs" => ("TXT", egui::Color32::from_rgb(140, 195, 210)),
+        _ => ("FILE", egui::Color32::from_rgb(145, 155, 165)),
+    }
 }
 
 pub struct VaultFilerApp {
@@ -110,7 +174,11 @@ impl VaultFilerApp {
                 self.entries.push(path);
             }
         }
-        self.entries.sort();
+        self.entries.sort_by(|a, b| {
+            let a_dir = a.is_dir();
+            let b_dir = b.is_dir();
+            b_dir.cmp(&a_dir).then_with(|| a.cmp(b))
+        });
     }
 
     fn lock_vault(&mut self) {
@@ -149,6 +217,7 @@ impl eframe::App for VaultFilerApp {
             let bottom_px = ANDROID_BOTTOM_INSET_PX.load(Ordering::Relaxed) as f32;
             top_inset_pts = (top_px / target_ppp).max(32.0);
             bottom_inset_pts = (bottom_px / target_ppp).max(16.0);
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
 
         let mut style = (*ctx.style()).clone();
@@ -162,7 +231,7 @@ impl eframe::App for VaultFilerApp {
         );
         style.text_styles.insert(
             egui::TextStyle::Monospace,
-            egui::FontId::new(16.0, egui::FontFamily::Monospace),
+            egui::FontId::new(15.0, egui::FontFamily::Monospace),
         );
         style.spacing.item_spacing = egui::vec2(10.0, 10.0);
         style.spacing.button_padding = egui::vec2(12.0, 8.0);
@@ -191,6 +260,13 @@ impl eframe::App for VaultFilerApp {
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.add_space(top_inset_pts);
             ui.horizontal(|ui| {
+                let can_back = self.preview_text.is_some()
+                    || !self.history.is_empty()
+                    || self.current_dir != self.home_dir;
+                if ui.add_enabled(can_back, egui::Button::new("⬅ Back")).clicked() {
+                    self.go_back();
+                }
+
                 let can_up = self.current_dir.parent().is_some();
                 if ui.add_enabled(can_up, egui::Button::new("⬆ Up")).clicked() {
                     if let Some(parent) = self.current_dir.parent() {
@@ -238,6 +314,20 @@ impl eframe::App for VaultFilerApp {
                 }
             });
 
+            #[cfg(target_os = "android")]
+            if self.entries.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(240, 180, 70),
+                        "No files visible? Grant All Files Access:",
+                    );
+                    if ui.button("⚙ Open Permission").clicked() {
+                        ANDROID_OPEN_STORAGE_SETTINGS.store(true, Ordering::SeqCst);
+                        self.status_msg = "Opening All Files Access settings...".into();
+                    }
+                });
+            }
+
             ui.label(format!("📂 {}", self.current_dir.display()));
             ui.add_space(4.0);
         });
@@ -250,38 +340,64 @@ impl eframe::App for VaultFilerApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let entries = self.entries.clone();
-            egui::ScrollArea::vertical().show_rows(ui, 44.0, entries.len(), |ui, row_range| {
+            egui::ScrollArea::vertical().show_rows(ui, 56.0, entries.len(), |ui, row_range| {
                 for idx in row_range {
                     let path = &entries[idx];
                     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
                     let is_dir = path.is_dir();
                     let is_vlt = name.ends_with(".vlt");
+                    let (badge_text, badge_color) = badge_style(path, is_dir, is_vlt);
+                    let meta_line = if is_dir {
+                        "Folder".to_string()
+                    } else if let Ok(meta) = fs::metadata(path) {
+                        format_size(meta.len())
+                    } else {
+                        "File".to_string()
+                    };
 
                     ui.horizontal(|ui| {
-                        let label = if is_dir {
-                            format!("📁  {}", name)
-                        } else if is_vlt {
-                            format!("🔐  {}", name)
-                        } else {
-                            format!("📄  {}", name)
-                        };
+                        egui::Frame::none()
+                            .fill(badge_color)
+                            .rounding(6.0)
+                            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(badge_text)
+                                        .color(egui::Color32::BLACK)
+                                        .strong()
+                                        .size(14.0),
+                                );
+                            });
 
-                        if ui.selectable_label(false, label).clicked() {
-                            if is_dir {
-                                self.navigate_to(path.clone());
-                            } else if is_vlt {
-                                if let Some(ref pin) = self.unlocked_pin {
-                                    match vault::decrypt_file_to_memory(path, pin) {
-                                        Ok(bytes) => {
-                                            let text = String::from_utf8_lossy(&bytes).into_owned();
-                                            self.preview_text = Some((name.to_string(), text));
-                                            self.status_msg = "Decrypted in RAM only".into();
+                        ui.vertical(|ui| {
+                            if ui
+                                .selectable_label(
+                                    false,
+                                    egui::RichText::new(name).strong().size(18.0),
+                                )
+                                .clicked()
+                            {
+                                if is_dir {
+                                    self.navigate_to(path.clone());
+                                } else if is_vlt {
+                                    if let Some(ref pin) = self.unlocked_pin {
+                                        match vault::decrypt_file_to_memory(path, pin) {
+                                            Ok(bytes) => {
+                                                let text = String::from_utf8_lossy(&bytes).into_owned();
+                                                self.preview_text = Some((name.to_string(), text));
+                                                self.status_msg = "Decrypted in RAM only".into();
+                                            }
+                                            Err(e) => self.status_msg = e,
                                         }
-                                        Err(e) => self.status_msg = e,
                                     }
                                 }
                             }
-                        }
+                            ui.label(
+                                egui::RichText::new(meta_line)
+                                    .color(egui::Color32::GRAY)
+                                    .size(14.0),
+                            );
+                        });
 
                         if !is_dir && !is_vlt {
                             if let Some(ref pin) = self.unlocked_pin {
