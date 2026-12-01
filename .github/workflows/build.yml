@@ -52,9 +52,45 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > release.p12
           cargo apk build --release --lib
           RAW_APK=$(find target/release/apk -name "*.apk" | head -n1)
-          "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" dump permissions "$RAW_APK"
 
-          "$ANDROID_SDK_ROOT/build-tools/34.0.0/zipalign" -p -f 4 "$RAW_APK" aligned.apk
+          mkdir -p manifest_fix
+          cat << 'XML' > manifest_fix/AndroidManifest.xml
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.hitesh.vaultfiler"
+    android:versionCode="12"
+    android:versionName="1.0.12">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <application android:label="VaultFiler" android:hasCode="false">
+        <activity android:name="android.app.NativeActivity"
+            android:label="VaultFiler"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <meta-data android:name="android.app.lib_name" android:value="vaultfiler" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+XML
+
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" link \
+            --manifest manifest_fix/AndroidManifest.xml \
+            -I "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" \
+            -o manifest_fix/base_manifest.apk
+
+          unzip -p manifest_fix/base_manifest.apk AndroidManifest.xml > manifest_fix/AndroidManifest.bin
+          cp "$RAW_APK" patched.apk
+          (cd manifest_fix && cp AndroidManifest.bin AndroidManifest.xml && zip -u ../patched.apk AndroidManifest.xml)
+
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" dump permissions patched.apk | grep "MANAGE_EXTERNAL_STORAGE"
+
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/zipalign" -p -f 4 patched.apk aligned.apk
           "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" sign \
             --ks release.p12 \
             --ks-key-alias vaultkey \
