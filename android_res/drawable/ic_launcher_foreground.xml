@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left elevated folder being sorted -->
+    <path
+        android:fillColor="#2DC8B4"
+        android:pathData="M26,34 h11 l3,3 h11 a2,2 0 0,1 2,2 v12 a2,2 0 0,1 -2,2 h-25 a2,2 0 0,1 -2,-2 v-15 a2,2 0 0,1 2,-2 z" />
+    <!-- Right sorted folder -->
+    <path
+        android:fillColor="#48D8C6"
+        android:pathData="M57,41 h10 l3,3 h12 a2,2 0 0,1 2,2 v12 a2,2 0 0,1 -2,2 h-25 a2,2 0 0,1 -2,-2 v-15 a2,2 0 0,1 2,-2 z" />
+    <!-- Minimalist person head -->
+    <path
+        android:fillColor="#F4F7FA"
+        android:pathData="M54,48 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+    <!-- Person torso and arms arranging both folders -->
+    <path
+        android:fillColor="#F4F7FA"
+        android:pathData="M34,49 c3,-3 7,-2 11,2 l4,3 h10 l5,-4 c4,-3 8,-3 10,0 c1.5,2 0.5,4.5 -1.5,6 l-8.5,6 v18 a3,3 0 0,1 -3,3 h-17 a3,3 0 0,1 -3,-3 v-18 l-8,-6 c-2,-1.5 -3,-4 -1.5,-6 z" />
+</vector>

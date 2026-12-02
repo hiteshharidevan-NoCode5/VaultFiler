@@ -1,4 +1,4 @@
-name: Build VaultFiler APK & Linux ZIP
+name: Build TaiDee APK & Linux ZIP
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
         run: |
           VERSION=$(grep '^version =' Cargo.toml | head -n1 | cut -d '"' -f2)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "base_name=VaultFiler-v${VERSION}" >> $GITHUB_OUTPUT
+          echo "base_name=TaiDee-v${VERSION}" >> $GITHUB_OUTPUT
 
       - name: Install Rust & Targets
         uses: dtolnay/rust-toolchain@stable
@@ -36,8 +36,8 @@ jobs:
         run: |
           cargo build --release --target x86_64-unknown-linux-gnu
           mkdir -p dist_linux
-          cp target/x86_64-unknown-linux-gnu/release/vaultfiler dist_linux/VaultFiler
-          cd dist_linux && zip -r "../${{ steps.ver.outputs.base_name }}.zip" VaultFiler
+          cp target/x86_64-unknown-linux-gnu/release/vaultfiler dist_linux/TaiDee
+          cd dist_linux && zip -r "../${{ steps.ver.outputs.base_name }}.zip" TaiDee
 
       - name: Build & Sign Android APK
         env:
@@ -64,18 +64,24 @@ jobs:
             --output dex_out \
             java_classes/com/hitesh/vaultfiler/*.class
 
-          mkdir -p manifest_fix
-          printf '<?xml version="1.0" encoding="utf-8"?><manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hitesh.vaultfiler" android:versionCode="200015" android:versionName="1.0.15"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" /><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /><application android:label="VaultFiler" android:hasCode="true"><provider android:name="com.hitesh.vaultfiler.VaultProvider" android:authorities="com.hitesh.vaultfiler.provider" android:exported="false" android:grantUriPermissions="true" /><activity android:name="android.app.NativeActivity" android:label="VaultFiler" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"><meta-data android:name="android.app.lib_name" android:value="vaultfiler" /><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity></application></manifest>\n' > manifest_fix/AndroidManifest.xml
+          mkdir -p compiled_res manifest_fix res_unpack
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" compile \
+            --dir android_res \
+            -o compiled_res/res.zip
+
+          printf '<?xml version="1.0" encoding="utf-8"?><manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hitesh.vaultfiler" android:versionCode="200015" android:versionName="1.0.15"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" /><uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" /><uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /><application android:label="TaiDee" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:hasCode="true"><provider android:name="com.hitesh.vaultfiler.VaultProvider" android:authorities="com.hitesh.vaultfiler.provider" android:exported="false" android:grantUriPermissions="true" /><activity android:name="android.app.NativeActivity" android:label="TaiDee" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"><meta-data android:name="android.app.lib_name" android:value="vaultfiler" /><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity></application></manifest>\n' > manifest_fix/AndroidManifest.xml
 
           "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" link \
             --manifest manifest_fix/AndroidManifest.xml \
             -I "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" \
-            -o manifest_fix/base_manifest.apk
+            -R compiled_res/res.zip \
+            --auto-add-overlay \
+            -o manifest_fix/base_res.apk
 
-          unzip -p manifest_fix/base_manifest.apk AndroidManifest.xml > manifest_fix/AndroidManifest.xml
+          unzip -o manifest_fix/base_res.apk -d res_unpack
           cp "$RAW_APK" patched.apk
-          zip -d patched.apk AndroidManifest.xml
-          (cd manifest_fix && zip -0 ../patched.apk AndroidManifest.xml)
+          zip -d patched.apk AndroidManifest.xml || true
+          (cd res_unpack && zip -0 -r ../patched.apk AndroidManifest.xml resources.arsc res)
           (cd dex_out && zip -0 ../patched.apk classes.dex)
 
           "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" dump permissions patched.apk | grep "MANAGE_EXTERNAL_STORAGE"
@@ -96,7 +102,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
-          name: VaultFiler v${{ steps.ver.outputs.version }}
+          name: TaiDee v${{ steps.ver.outputs.version }}
           files: |
             ${{ steps.ver.outputs.base_name }}.apk
             ${{ steps.ver.outputs.base_name }}.zip

@@ -940,7 +940,7 @@ fn android_main(app: android_activity::AndroidApp) {
         ..Default::default()
     };
     let _ = eframe::run_native(
-        "VaultFiler",
+        "TaiDee",
         options,
         Box::new(move |_cc| {
             update_android_metrics(&app_for_events);
